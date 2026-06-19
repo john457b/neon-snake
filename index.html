@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neon Snake</title>
+<style>
+  :root {
+    --bg: #0a0a12;
+    --grid: #15151f;
+    --snake: #39ff14;
+    --snake-glow: #39ff14;
+    --food: #ff2bd6;
+    --food-glow: #ff2bd6;
+    --text: #cfcfe6;
+    --accent: #2bf5ff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: radial-gradient(circle at 50% 30%, #16162a 0%, var(--bg) 70%);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    user-select: none;
+  }
+  h1 {
+    font-size: 2rem;
+    font-weight: 800;
+    letter-spacing: 0.15em;
+    margin-bottom: 0.4rem;
+    color: var(--snake);
+    text-shadow: 0 0 8px var(--snake-glow), 0 0 22px var(--snake-glow);
+  }
+  .hud {
+    display: flex;
+    gap: 2rem;
+    margin-bottom: 0.8rem;
+    font-size: 1rem;
+    letter-spacing: 0.08em;
+  }
+  .hud .label { opacity: 0.55; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.18em; }
+  .hud .val { font-size: 1.4rem; font-weight: 700; }
+  #score .val { color: var(--snake); text-shadow: 0 0 10px var(--snake-glow); }
+  #best .val { color: var(--accent); text-shadow: 0 0 10px var(--accent); }
+  .stage {
+    position: relative;
+  }
+  canvas {
+    border-radius: 12px;
+    background: var(--grid);
+    box-shadow: 0 0 0 1px #ffffff10, 0 0 40px #000a, inset 0 0 60px #0008;
+  }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    background: rgba(8, 8, 16, 0.78);
+    border-radius: 12px;
+    backdrop-filter: blur(2px);
+    transition: opacity 0.2s;
+    padding: 1rem;
+  }
+  .overlay.hidden { opacity: 0; pointer-events: none; }
+  .overlay h2 {
+    font-size: 1.8rem;
+    margin-bottom: 0.5rem;
+    color: var(--accent);
+    text-shadow: 0 0 14px var(--accent);
+  }
+  .overlay p { opacity: 0.8; line-height: 1.6; font-size: 0.92rem; }
+  .overlay .big { color: var(--food); text-shadow: 0 0 12px var(--food-glow); font-weight: 700; }
+  kbd {
+    background: #ffffff14;
+    border: 1px solid #ffffff22;
+    border-radius: 5px;
+    padding: 2px 7px;
+    font-family: inherit;
+    font-size: 0.82rem;
+    color: #fff;
+  }
+  .hint { margin-top: 1.2rem; font-size: 0.78rem; opacity: 0.45; letter-spacing: 0.05em; }
+  .pulse { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100%{opacity:0.55} 50%{opacity:1} }
+</style>
+</head>
+<body>
+  <h1>NEON&nbsp;SNAKE</h1>
+  <div class="hud">
+    <div id="score"><div class="label">Score</div><div class="val">0</div></div>
+    <div id="best"><div class="label">Best</div><div class="val">0</div></div>
+  </div>
+  <div class="stage">
+    <canvas id="game" width="480" height="480"></canvas>
+    <div class="overlay" id="overlay">
+      <h2 id="ov-title">Neon Snake</h2>
+      <p id="ov-text">Eat the <span class="big">pink</span> orbs. Don't bite yourself or hit the walls.<br>Use <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>.</p>
+      <p class="pulse" style="margin-top:1.1rem"><kbd>Space</kbd> / click to start</p>
+    </div>
+  </div>
+  <div class="hint">Space = pause · the snake speeds up as you grow</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const GRID = 24;                  // cells per side
+  const CELL = canvas.width / GRID; // pixel size of a cell
+  const scoreEl = document.querySelector('#score .val');
+  const bestEl = document.querySelector('#best .val');
+  const overlay = document.getElementById('overlay');
+  const ovTitle = document.getElementById('ov-title');
+  const ovText = document.getElementById('ov-text');
+
+  let snake, dir, nextDir, food, score, best, particles, alive, started, paused;
+  let stepMs, acc, last;
+
+  best = parseInt(localStorage.getItem('neonSnakeBest') || '0', 10);
+  bestEl.textContent = best;
+
+  function reset() {
+    const mid = Math.floor(GRID / 2);
+    snake = [{x: mid - 1, y: mid}, {x: mid - 2, y: mid}, {x: mid - 3, y: mid}];
+    dir = {x: 1, y: 0};
+    nextDir = {x: 1, y: 0};
+    score = 0;
+    particles = [];
+    alive = true;
+    paused = false;
+    stepMs = 130;
+    acc = 0;
+    placeFood();
+    scoreEl.textContent = '0';
+  }
+
+  function placeFood() {
+    let p;
+    do {
+      p = {x: (Math.random() * GRID) | 0, y: (Math.random() * GRID) | 0};
+    } while (snake.some(s => s.x === p.x && s.y === p.y));
+    food = p;
+  }
+
+  function spawnParticles(cx, cy, color) {
+    for (let i = 0; i < 18; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 1 + Math.random() * 3;
+      particles.push({
+        x: cx, y: cy,
+        vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+        life: 1, color
+      });
+    }
+  }
+
+  // --- input ---
+  const KEYS = {
+    ArrowUp: {x:0,y:-1}, ArrowDown: {x:0,y:1}, ArrowLeft: {x:-1,y:0}, ArrowRight: {x:1,y:0},
+    w: {x:0,y:-1}, s: {x:0,y:1}, a: {x:-1,y:0}, d: {x:1,y:0}
+  };
+  window.addEventListener('keydown', e => {
+    if (e.key === ' ' || e.code === 'Space') {
+      e.preventDefault();
+      if (!started || !alive) { startGame(); }
+      else { paused = !paused; showOverlay(paused ? 'Paused' : null); }
+      return;
+    }
+    const v = KEYS[e.key];
+    if (!v) return;
+    e.preventDefault();
+    // prevent 180° reversals
+    if (v.x === -dir.x && v.y === -dir.y) return;
+    nextDir = v;
+  });
+  canvas.addEventListener('click', () => {
+    if (!started || !alive) startGame();
+    else { paused = !paused; showOverlay(paused ? 'Paused' : null); }
+  });
+
+  function startGame() {
+    reset();
+    started = true;
+    hideOverlay();
+  }
+
+  function showOverlay(title) {
+    if (title === null) { hideOverlay(); return; }
+    overlay.classList.remove('hidden');
+    ovTitle.textContent = title;
+    if (title === 'Paused') {
+      ovText.innerHTML = 'Take a breath.<br><kbd>Space</kbd> to resume.';
+    }
+  }
+  function hideOverlay() { overlay.classList.add('hidden'); }
+
+  function gameOver() {
+    alive = false;
+    if (score > best) {
+      best = score;
+      localStorage.setItem('neonSnakeBest', String(best));
+      bestEl.textContent = best;
+    }
+    overlay.classList.remove('hidden');
+    ovTitle.textContent = 'Game Over';
+    ovText.innerHTML = `You scored <span class="big">${score}</span>.` +
+      (score >= best && score > 0 ? '<br>✨ New best!' : '') +
+      '<br><br><kbd>Space</kbd> / click to play again';
+  }
+
+  function step() {
+    dir = nextDir;
+    const head = {x: snake[0].x + dir.x, y: snake[0].y + dir.y};
+
+    // walls
+    if (head.x < 0 || head.y < 0 || head.x >= GRID || head.y >= GRID) { gameOver(); return; }
+    // self
+    if (snake.some(s => s.x === head.x && s.y === head.y)) { gameOver(); return; }
+
+    snake.unshift(head);
+
+    if (head.x === food.x && head.y === food.y) {
+      score++;
+      scoreEl.textContent = score;
+      spawnParticles((food.x + 0.5) * CELL, (food.y + 0.5) * CELL, '255,43,214');
+      placeFood();
+      stepMs = Math.max(60, 130 - score * 2.2); // ramp speed
+    } else {
+      snake.pop();
+    }
+  }
+
+  function drawCell(x, y, color, glow, scale = 1) {
+    const px = x * CELL, py = y * CELL;
+    const pad = (CELL * (1 - scale)) / 2;
+    ctx.save();
+    ctx.shadowColor = color;
+    ctx.shadowBlur = glow;
+    ctx.fillStyle = color;
+    const r = 5 * scale;
+    roundRect(px + pad + 1, py + pad + 1, CELL - 2 - pad * 2, CELL - 2 - pad * 2, r);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // subtle grid
+    ctx.strokeStyle = '#ffffff08';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < GRID; i++) {
+      ctx.beginPath(); ctx.moveTo(i * CELL, 0); ctx.lineTo(i * CELL, canvas.height); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i * CELL); ctx.lineTo(canvas.width, i * CELL); ctx.stroke();
+    }
+
+    // food (pulsing)
+    const pulse = 0.8 + Math.sin(performance.now() / 200) * 0.18;
+    drawCell(food.x, food.y, '#ff2bd6', 22 * pulse, pulse);
+
+    // snake — head brightest, tail fades
+    for (let i = snake.length - 1; i >= 0; i--) {
+      const t = 1 - i / Math.max(snake.length, 8);
+      const g = 6 + t * 16;
+      drawCell(snake[i].x, snake[i].y, '#39ff14', g, 0.92);
+    }
+
+    // particles
+    for (const p of particles) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.fillStyle = `rgb(${p.color})`;
+      ctx.shadowColor = `rgb(${p.color})`;
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 2.5 * p.life + 0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function updateParticles(dt) {
+    for (const p of particles) {
+      p.x += p.vx; p.y += p.vy;
+      p.vx *= 0.92; p.vy *= 0.92;
+      p.life -= dt / 600;
+    }
+    particles = particles.filter(p => p.life > 0);
+  }
+
+  function loop(ts) {
+    const dt = Math.min(50, ts - last);
+    last = ts;
+
+    if (started && alive && !paused) {
+      acc += dt;
+      while (acc >= stepMs) { step(); acc -= stepMs; }
+    }
+    updateParticles(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // init
+  reset();
+  started = false;
+  alive = true; // so first Space starts cleanly
+  last = performance.now();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
